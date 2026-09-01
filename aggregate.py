@@ -28,7 +28,12 @@ METRICS = [
     ("Data loading (img/s)", "Storage", "DataLoader_Images_per_Sec", True),
 ]
 
-COLORS = ["#4C72B0", "#DD8452", "#55A868", "#C44E52", "#8172B3", "#937860"]
+HOST_ORDER = ["ramanujan", "bhaskar", "sustain", "aryabhata", "vikram", "mani"]
+
+# Okabe-Ito-derived palette. Direct row labels and selection outlines mean the chart
+# never relies on colour alone, but these hues also remain distinguishable for most
+# viewers with colour-vision deficiencies.
+COLORS = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00"]
 
 
 def load_hosts():
@@ -45,8 +50,27 @@ def metric_value(data, section, key):
     return (data.get(section) or {}).get(key)
 
 
+def ordered_cols(hosts):
+    priority = {host: index for index, host in enumerate(HOST_ORDER)}
+    return sorted(hosts, key=lambda host: (priority.get(host.lower(), len(priority)), host.lower()))
+
+
+def display_host(host):
+    return host.replace("_", " ").replace("-", " ").title()
+
+
+def short_gpu(data):
+    return (str(data.get("Meta", {}).get("gpu", ""))
+            .replace("NVIDIA ", "")
+            .replace("-SXM4-80GB", ""))
+
+
+def attr(value):
+    return html.escape(str(value), quote=True)
+
+
 def console_table(hosts):
-    cols = list(hosts.keys())
+    cols = ordered_cols(hosts)
     width = max([len(m[0]) for m in METRICS] + [12])
     header = "Metric".ljust(width) + "".join(h.rjust(16) for h in cols)
     print(header)
@@ -64,7 +88,7 @@ def console_table(hosts):
 
 
 def html_table(hosts):
-    cols = list(hosts.keys())
+    cols = ordered_cols(hosts)
     out = ['<table>', '  <tr><th>Benchmark</th>' + "".join(f'<th>{html.escape(h)}</th>' for h in cols) + '</tr>']
     out.append('  <tr><td><b>GPU</b></td>' + "".join(
         f'<td>{html.escape(str(hosts[h].get("Meta",{}).get("gpu","-")))}</td>' for h in cols) + '</tr>')
@@ -79,65 +103,262 @@ def html_table(hosts):
 
 
 def _fmt(v):
-    return f"{v:.0f}" if v >= 100 else f"{v:.1f}"
+    return f"{v:.1f}"
 
 
 def svg_chart(hosts):
-    """Roomy horizontal bar chart. Bars are normalised per-metric (longest = best in that
-    metric) and labelled with the raw value, so different unit scales stay readable."""
-    cols = list(hosts.keys())
+    """Accessible interactive horizontal bar chart.
+
+    Bars are normalised independently within each metric and retain their raw-value
+    labels. Every row names its machine, while hover/focus/tap and the machine chips
+    expose exact details and let a viewer trace one system across all metrics.
+    """
+    cols = ordered_cols(hosts)
     groups = [(label, [metric_value(hosts[h], section, key) for h in cols])
               for label, section, key, _ in METRICS]
 
     n = len(cols)
-    LM, RM, TM, BM = 250, 80, 58, 64           # generous left margin for metric labels
-    bar_h, bar_gap, grp_gap = 17, 5, 26
-    grp_h = n * (bar_h + bar_gap)
     W = 960
+    EDGE, LM, RM = 24, 205, 76
+    bar_h, row_step, heading_h, grp_gap = 16, 24, 26, 18
+    grp_h = heading_h + n * row_step
     plot_w = W - LM - RM
-    H = TM + len(groups) * (grp_h + grp_gap) + BM
+
+    chip_specs = [("all", "", "All machines")]
+    for i, host in enumerate(cols):
+        chip_specs.append((str(i), host, f"{display_host(host)} · {short_gpu(hosts[host])}"))
+
+    chip_positions = []
+    chip_x, chip_y = EDGE, 66
+    for series, host, label in chip_specs:
+        chip_w = max(78, 34 + int(len(label) * 6.7))
+        if chip_x + chip_w > W - EDGE:
+            chip_x = EDGE
+            chip_y += 38
+        chip_positions.append((series, host, label, chip_x, chip_y, chip_w))
+        chip_x += chip_w + 8
+
+    chip_bottom = max(y + 30 for _, _, _, _, y, _ in chip_positions)
+    detail_y = chip_bottom + 12
+    groups_y = detail_y + 66
+    content_h = len(groups) * (grp_h + grp_gap) - grp_gap
+    H = groups_y + content_h + 28
 
     s = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" '
-         f'font-family="-apple-system,Segoe UI,Roboto,sans-serif">']
-    s.append(f'<rect width="{W}" height="{H}" fill="white"/>')
-    s.append(f'<text x="{W/2:.0f}" y="32" text-anchor="middle" font-size="19" font-weight="700" '
-             f'fill="#1f2937">ML benchmark by metric — longest bar = best</text>')
+         f'font-family="-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" '
+         f'role="group" aria-labelledby="chart-title chart-desc">']
+    s.append('<title id="chart-title">Interactive GPU benchmark comparison</title>')
+    s.append('<desc id="chart-desc">Six benchmark metrics across six Sustainability Lab machines. '
+             'Bars are scaled independently within each metric. Every row includes its machine name '
+             'and measured value; hover, focus, or select a row for details.</desc>')
+    s.append('''<style><![CDATA[
+      .machine-control { cursor: pointer; }
+      .bar, .hit-target, .host-label, .value-label, .chip-bg, .chip-label {
+        transition: opacity 180ms ease, fill 180ms ease, stroke 180ms ease;
+      }
+      .data-point .hit-target { fill: transparent; }
+      .data-point:hover .hit-target,
+      .data-point:focus .hit-target,
+      .data-point.is-active .hit-target { fill: #eef2f7; }
+      .data-point:focus { outline: none; }
+      .data-point:focus .hit-target { stroke: #1f2937; stroke-width: 2; }
+      .data-point.is-active .bar { stroke: #1f2937; stroke-width: 2; }
+      .data-point.is-active .host-label { fill: #111827; font-weight: 700; }
+      .data-point.is-dimmed .bar { opacity: .16; }
+      .data-point.is-dimmed .host-label,
+      .data-point.is-dimmed .value-label { opacity: .48; }
+      .machine-chip:focus { outline: none; }
+      .machine-chip:focus .chip-bg { stroke: #1f2937; stroke-width: 2; }
+      .machine-chip:hover .chip-bg { fill: #f3f4f6; }
+      .machine-chip.is-active .chip-bg { fill: #1f2937; stroke: #1f2937; }
+      .machine-chip.is-active .chip-label { fill: white; font-weight: 700; }
+      .machine-chip.is-active .chip-swatch { stroke: white; stroke-width: 2; }
+      @media (prefers-reduced-motion: reduce) {
+        .bar, .hit-target, .host-label, .value-label, .chip-bg, .chip-label {
+          transition: none;
+        }
+      }
+    ]]></style>''')
+    s.append(f'<rect class="chart-background" width="{W}" height="{H}" fill="white"/>')
+    s.append('<text x="24" y="28" font-size="20" font-weight="700" fill="#1f2937">'
+             'ML benchmark comparison</text>')
+    s.append('<text x="24" y="49" font-size="12.5" fill="#4b5563">'
+             'Bars are scaled separately within each metric. Select a machine to trace it across all rows.</text>')
 
-    y = TM
+    for series, host, label, x, y, width in chip_positions:
+        is_all = series == "all"
+        heading = "All machines" if is_all else f"{display_host(host)} · {short_gpu(hosts[host])}"
+        detail = ("Showing every machine." if is_all else
+                  "Selected across all six metrics. Choose a row for its exact value and rank.")
+        active = " is-active" if is_all else ""
+        pressed = "true" if is_all else "false"
+        aria = "Show all machines" if is_all else f"Select {heading} across all metrics"
+        s.append(f'<g class="machine-control machine-chip{active}" data-series="{series}" '
+                 f'data-host="{attr(host)}" data-heading="{attr(heading)}" '
+                 f'data-detail="{attr(detail)}" tabindex="0" role="button" '
+                 f'aria-pressed="{pressed}" aria-label="{attr(aria)}">')
+        s.append(f'<title>{html.escape(aria)}</title>')
+        s.append(f'<rect class="chip-bg" x="{x}" y="{y}" width="{width}" height="30" rx="15" '
+                 f'fill="white" stroke="#cbd5e1"/>')
+        text_x = x + 14
+        if not is_all:
+            colour = COLORS[int(series) % len(COLORS)]
+            s.append(f'<circle class="chip-swatch" cx="{x+16}" cy="{y+15}" r="5" fill="{colour}"/>')
+            text_x = x + 28
+        s.append(f'<text class="chip-label" x="{text_x}" y="{y+20}" font-size="12" '
+                 f'fill="#374151">{html.escape(label)}</text>')
+        s.append('</g>')
+
+    s.append(f'<g id="details-panel" role="status" aria-live="polite">')
+    s.append(f'<rect x="{EDGE}" y="{detail_y}" width="{W - 2*EDGE}" height="52" rx="8" '
+             f'fill="#f8fafc" stroke="#dbe3ec"/>')
+    s.append(f'<text id="details-heading" x="{EDGE+16}" y="{detail_y+22}" font-size="13" '
+             f'font-weight="700" fill="#1f2937">Explore the results</text>')
+    s.append(f'<text id="details-copy" x="{EDGE+16}" y="{detail_y+41}" font-size="12" '
+             f'fill="#4b5563">Hover, focus, or tap a row. Select a machine above to keep its results highlighted.</text>')
+    s.append('</g>')
+
+    y = groups_y
     for gi, (label, vals) in enumerate(groups):
         nums = [v for v in vals if isinstance(v, (int, float)) and v > 0]
         mx = max(nums) if nums else 1.0
-        # zebra band behind the group
         if gi % 2 == 0:
-            s.append(f'<rect x="0" y="{y-bar_gap:.0f}" width="{W}" height="{grp_h+bar_gap:.0f}" fill="#fafbfc"/>')
-        # metric label (left, vertically centred)
-        s.append(f'<text x="{LM-14}" y="{y + grp_h/2 + 4:.0f}" text-anchor="end" font-size="13" '
-                 f'font-weight="600" fill="#374151">{html.escape(label)}</text>')
-        s.append(f'<line x1="{LM}" y1="{y-bar_gap:.0f}" x2="{LM}" y2="{y+grp_h:.0f}" stroke="#dfe3e8"/>')
+            s.append(f'<rect x="0" y="{y-6}" width="{W}" height="{grp_h+12}" fill="#fafbfc"/>')
+        s.append(f'<text x="{EDGE}" y="{y+17}" font-size="13.5" font-weight="700" '
+                 f'fill="#273444">{html.escape(label)}</text>')
+        s.append(f'<line x1="{LM}" y1="{y+heading_h-4}" x2="{LM}" '
+                 f'y2="{y+grp_h-5}" stroke="#d7dde5"/>')
         for i, h in enumerate(cols):
             v = vals[i]
-            by = y + i * (bar_h + bar_gap)
+            by = y + heading_h + i * row_step
             c = COLORS[i % len(COLORS)]
+            host_label = display_host(h)
+            gpu_label = short_gpu(hosts[h])
+            heading = f"{host_label} · {gpu_label}"
             if isinstance(v, (int, float)) and v > 0:
                 bw = max(3, v / mx * plot_w)
-                s.append(f'<rect x="{LM}" y="{by:.0f}" width="{bw:.1f}" height="{bar_h}" fill="{c}" rx="2"/>')
-                s.append(f'<text x="{LM+bw+7:.1f}" y="{by+bar_h-4:.0f}" font-size="12" fill="#374151">{_fmt(v)}</text>')
+                rank = 1 + sum(other > v for other in nums)
+                detail = f"{label}: {_fmt(v)} · rank {rank} of {len(nums)}"
+                aria = f"{heading}. {label}: {_fmt(v)}. Rank {rank} of {len(nums)}."
             else:
-                s.append(f'<text x="{LM+5}" y="{by+bar_h-4:.0f}" font-size="11" fill="#b0b4ba">n/a</text>')
+                bw = None
+                detail = f"{label}: not measured"
+                aria = f"{heading}. {label}: not measured."
+
+            s.append(f'<g class="machine-control data-point" data-series="{i}" '
+                     f'data-host="{attr(h)}" data-heading="{attr(heading)}" '
+                     f'data-detail="{attr(detail)}" tabindex="0" role="button" '
+                     f'aria-pressed="false" aria-label="{attr(aria)}">')
+            s.append(f'<title>{html.escape(aria)}</title>')
+            s.append(f'<rect class="hit-target" x="{EDGE}" y="{by-4}" '
+                     f'width="{W - 2*EDGE}" height="{row_step}" rx="4"/>')
+            s.append(f'<text class="host-label" x="{LM-12}" y="{by+bar_h-3}" '
+                     f'text-anchor="end" font-size="12" fill="#4b5563">{html.escape(host_label)}</text>')
+            if bw is not None:
+                s.append(f'<rect class="bar" x="{LM}" y="{by}" width="{bw:.1f}" '
+                         f'height="{bar_h}" fill="{c}" rx="2"/>')
+                s.append(f'<text class="value-label" x="{LM+bw+7:.1f}" y="{by+bar_h-3}" '
+                         f'font-size="12" fill="#374151">{_fmt(v)}</text>')
+            else:
+                s.append(f'<text class="value-label" x="{LM+6}" y="{by+bar_h-3}" '
+                         f'font-size="11" fill="#9ca3af">not measured</text>')
+            s.append('</g>')
         y += grp_h + grp_gap
 
-    # legend (wraps if needed)
-    lx, ly = LM, H - 30
-    for i, h in enumerate(cols):
-        gpu = str(hosts[h].get("Meta", {}).get("gpu", "")).replace("NVIDIA ", "").replace("-SXM4-80GB", "")
-        lbl = f"{h} · {gpu}" if gpu else h
-        wlen = 34 + int(len(lbl) * 7.0)
-        if lx + wlen > W - 10:
-            lx = LM
-            ly += 20
-        s.append(f'<rect x="{lx:.0f}" y="{ly-11}" width="12" height="12" rx="2" fill="{COLORS[i % len(COLORS)]}"/>')
-        s.append(f'<text x="{lx+17:.0f}" y="{ly:.0f}" font-size="12" fill="#4b5563">{html.escape(lbl)}</text>')
-        lx += wlen
+    s.append('''<script><![CDATA[
+      (() => {
+        const controls = Array.from(document.querySelectorAll('.machine-control'));
+        const points = Array.from(document.querySelectorAll('.data-point'));
+        const chips = Array.from(document.querySelectorAll('.machine-chip'));
+        const heading = document.getElementById('details-heading');
+        const copy = document.getElementById('details-copy');
+        let pinnedControl = null;
+
+        const defaultHeading = 'Explore the results';
+        const defaultCopy = 'Hover, focus, or tap a row. Select a machine above to keep its results highlighted.';
+
+        function setHash(host) {
+          try {
+            const next = host ? `#${encodeURIComponent(host)}` : `${location.pathname}${location.search}`;
+            history.replaceState(null, '', next);
+          } catch (_) {
+            // The static chart still works if its embedding context blocks history access.
+          }
+        }
+
+        function render(control, isPinned = false) {
+          const series = control && control.dataset.series !== 'all'
+            ? control.dataset.series
+            : null;
+
+          points.forEach((point) => {
+            const active = series !== null && point.dataset.series === series;
+            point.classList.toggle('is-active', active);
+            point.classList.toggle('is-dimmed', series !== null && !active);
+            point.setAttribute('aria-pressed', String(isPinned && active));
+          });
+
+          chips.forEach((chip) => {
+            const active = series === null
+              ? chip.dataset.series === 'all'
+              : chip.dataset.series === series;
+            chip.classList.toggle('is-active', active);
+            chip.setAttribute('aria-pressed', String(isPinned ? active : series === null && active));
+          });
+
+          heading.textContent = control ? control.dataset.heading : defaultHeading;
+          copy.textContent = control ? control.dataset.detail : defaultCopy;
+        }
+
+        function restorePinned() {
+          render(pinnedControl, Boolean(pinnedControl));
+        }
+
+        function clearSelection(updateLocation = true) {
+          pinnedControl = null;
+          render(null, false);
+          if (updateLocation) setHash('');
+        }
+
+        function toggle(control) {
+          if (control.dataset.series === 'all' || pinnedControl === control) {
+            clearSelection();
+            return;
+          }
+          pinnedControl = control;
+          render(control, true);
+          setHash(control.dataset.host || '');
+        }
+
+        controls.forEach((control) => {
+          control.addEventListener('pointerenter', () => render(control, false));
+          control.addEventListener('pointerleave', restorePinned);
+          control.addEventListener('focus', () => render(control, false));
+          control.addEventListener('blur', restorePinned);
+          control.addEventListener('click', () => toggle(control));
+          control.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              toggle(control);
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              clearSelection();
+            }
+          });
+        });
+
+        const initialHost = decodeURIComponent(location.hash.slice(1));
+        const initialChip = initialHost
+          ? chips.find((chip) => chip.dataset.host === initialHost)
+          : null;
+        if (initialChip) {
+          pinnedControl = initialChip;
+          render(initialChip, true);
+        } else {
+          render(null, false);
+        }
+      })();
+    ]]></script>''')
     s.append('</svg>')
     return "\n".join(s)
 

@@ -58,7 +58,9 @@ python aggregate.py
 ```
 
 This prints a comparison table and writes:
-- `assets/benchmarks.svg` — crisp grouped bar chart (speedup vs slowest server)
+- `assets/benchmarks.svg` — self-contained interactive chart with direct machine labels,
+  selectable highlights, exact values, and keyboard support; bars are normalised to the
+  fastest machine independently within each metric
 - `assets/benchmarks.html` — raw-number table, ready to paste into the Quarto resources page
 
 ## Example `results/<host>.yaml`
