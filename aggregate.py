@@ -28,12 +28,21 @@ METRICS = [
     ("Data loading (img/s)", "Storage", "DataLoader_Images_per_Sec", True),
 ]
 
-HOST_ORDER = ["ramanujan", "bhaskar", "sustain", "aryabhata", "vikram", "mani", "kalpana"]
+# Most to least powerful: measured FP16 compute summed over each machine's GPUs.
+HOST_ORDER = ["ramanujan", "kalpana", "bhaskar", "sustain", "mani", "vikram", "aryabhata"]
 
 # Okabe-Ito-derived palette. Direct row labels and selection outlines mean the chart
 # never relies on colour alone, but these hues also remain distinguishable for most
 # viewers with colour-vision deficiencies.
 COLORS = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#3D3D3D"]
+# Each machine keeps its colour whatever the order; unknown hosts take the palette in turn.
+HOST_COLORS = {"ramanujan": "#0072B2", "bhaskar": "#E69F00", "sustain": "#009E73",
+               "aryabhata": "#CC79A7", "vikram": "#56B4E9", "mani": "#D55E00",
+               "kalpana": "#3D3D3D"}
+
+
+def host_color(host, index):
+    return HOST_COLORS.get(host.lower(), COLORS[index % len(COLORS)])
 
 
 def load_hosts():
@@ -203,7 +212,7 @@ def svg_chart(hosts):
                  f'fill="white" stroke="#cbd5e1"/>')
         text_x = x + 14
         if not is_all:
-            colour = COLORS[int(series) % len(COLORS)]
+            colour = host_color(host, int(series))
             s.append(f'<circle class="chip-swatch" cx="{x+16}" cy="{y+15}" r="5" fill="{colour}"/>')
             text_x = x + 28
         s.append(f'<text class="chip-label" x="{text_x}" y="{y+20}" font-size="12" '
@@ -232,7 +241,7 @@ def svg_chart(hosts):
         for i, h in enumerate(cols):
             v = vals[i]
             by = y + heading_h + i * row_step
-            c = COLORS[i % len(COLORS)]
+            c = host_color(h, i)
             host_label = display_host(h)
             gpu_label = short_gpu(hosts[h])
             heading = f"{host_label} · {gpu_label}"
