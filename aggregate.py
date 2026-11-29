@@ -28,12 +28,12 @@ METRICS = [
     ("Data loading (img/s)", "Storage", "DataLoader_Images_per_Sec", True),
 ]
 
-HOST_ORDER = ["ramanujan", "bhaskar", "sustain", "aryabhata", "vikram", "mani"]
+HOST_ORDER = ["ramanujan", "bhaskar", "sustain", "aryabhata", "vikram", "mani", "kalpana"]
 
 # Okabe-Ito-derived palette. Direct row labels and selection outlines mean the chart
 # never relies on colour alone, but these hues also remain distinguishable for most
 # viewers with colour-vision deficiencies.
-COLORS = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00"]
+COLORS = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#3D3D3D"]
 
 
 def load_hosts():
@@ -62,7 +62,8 @@ def display_host(host):
 def short_gpu(data):
     return (str(data.get("Meta", {}).get("gpu", ""))
             .replace("NVIDIA ", "")
-            .replace("-SXM4-80GB", ""))
+            .replace("-SXM4-80GB", "")
+            .replace(" Workstation Edition", ""))
 
 
 def attr(value):
